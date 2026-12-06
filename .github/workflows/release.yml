@@ -1,0 +1,117 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: resolve and verify digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.tested.outputs.digest }}
+    steps:
+      - name: Image name (GHCR needs lowercase)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Find the main run for this commit and download its smoke-tested digest
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run_id=$(gh run list --commit "$GITHUB_SHA" --workflow main.yml --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::No image for $GITHUB_SHA: there is no successful main.yml run for this commit. Only commits that went through main can be released."
+            exit 1
+          fi
+          if ! gh run download "$run_id" --name digest --dir tested; then
+            echo "::error::main.yml run $run_id has no digest artifact (expired after 90 days?). This commit cannot be released."
+            exit 1
+          fi
+          digest=$(tr -d '[:space:]' < tested/digest.txt)
+          echo "main.yml run:        $run_id"
+          echo "smoke-tested digest: $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Check the registry still serves that digest for the commit SHA tag
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          TESTED: ${{ steps.tested.outputs.digest }}
+        run: |
+          registry=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" | awk '/^Digest:/ {print $2}')
+          echo "smoke-tested digest: $TESTED"
+          echo "registry digest:     $registry  ($IMAGE:$GITHUB_SHA)"
+          if [ "$registry" != "$TESTED" ]; then
+            echo "::error::The SHA tag no longer points at the tested image. Refusing to release."
+            exit 1
+          fi
+
+  promote:
+    name: promote to production
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Waits here until a required reviewer of the production Environment approves.
+    environment: production
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ${{ needs.resolve.outputs.image }}
+      DIGEST: ${{ needs.resolve.outputs.digest }}
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Add the version tag to the tested digest (no rebuild)
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:$GITHUB_REF_NAME" "$IMAGE@$DIGEST"
+          released=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" | awk '/^Digest:/ {print $2}')
+          echo "smoke-tested digest: $DIGEST"
+          echo "released digest:     $released  ($IMAGE:$GITHUB_REF_NAME)"
+          if [ "$released" != "$DIGEST" ]; then
+            echo "::error::The version tag does not point at the tested digest."
+            exit 1
+          fi
+          {
+            echo "### Released image"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version tag | \`$IMAGE:$GITHUB_REF_NAME\` |"
+            echo "| Digest | \`$DIGEST\` |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Container image: \`$IMAGE:$GITHUB_REF_NAME\`
+
+          Digest: \`$DIGEST\` (the same image that passed the smoke test on main; not rebuilt)
+
+          Pull by digest: \`docker pull $IMAGE@$DIGEST\`"

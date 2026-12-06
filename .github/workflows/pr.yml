@@ -1,0 +1,72 @@
+name: pr
+
+on:
+  pull_request:
+    branches: [main]
+  # Manual runs are used to measure cold versus cached build times (evidence/build-times.md).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Set just below the values observed on the first run (line 100%, branch 95.83%), not chosen as targets.
+  COVERAGE_MIN_LINE: 99
+  COVERAGE_MIN_BRANCH: 95
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore Vehicle.sln
+
+      - name: Build
+        run: dotnet build Vehicle.sln --configuration Release --no-restore
+
+      - name: Test with coverage
+        run: >
+          dotnet test Vehicle.sln --configuration Release --no-build
+          -p:CollectCoverage=true
+          -p:CoverletOutputFormat=cobertura
+          -p:CoverletOutput=${{ github.workspace }}/coverage/
+
+      - name: Coverage gate
+        run: |
+          python3 - <<'EOF'
+          import os, sys, xml.etree.ElementTree as ET
+          root = ET.parse("coverage/coverage.cobertura.xml").getroot()
+          line = float(root.get("line-rate")) * 100
+          branch = float(root.get("branch-rate")) * 100
+          min_line = float(os.environ["COVERAGE_MIN_LINE"])
+          min_branch = float(os.environ["COVERAGE_MIN_BRANCH"])
+          print(f"line coverage   {line:6.2f}%  (minimum {min_line}%)")
+          print(f"branch coverage {branch:6.2f}%  (minimum {min_branch}%)")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("### Coverage\n\n| | Observed | Minimum |\n|---|---|---|\n")
+              summary.write(f"| Line | {line:.2f}% | {min_line}% |\n| Branch | {branch:.2f}% | {min_branch}% |\n")
+          if line < min_line or branch < min_branch:
+              print("::error::Coverage is below the gate.")
+              sys.exit(1)
+          print("Coverage gate passed.")
+          EOF
