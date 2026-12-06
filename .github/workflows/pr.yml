@@ -16,9 +16,10 @@ concurrency:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  # Set just below the values observed on the first run (line 100%, branch 95.83%), not chosen as targets.
+  # Set just below the values observed on the first CI run (line 100%, branch 100%), not chosen as targets.
+  # Coverage is measured on the calculation library, which is the only code the unit tests reference.
   COVERAGE_MIN_LINE: 99
-  COVERAGE_MIN_BRANCH: 95
+  COVERAGE_MIN_BRANCH: 99
 
 jobs:
   build-and-test:

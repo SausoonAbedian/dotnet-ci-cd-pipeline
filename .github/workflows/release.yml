@@ -84,10 +84,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # crane copies a tag inside the registry and keeps the manifest byte for byte.
+      # docker buildx imagetools create was used first, but it wrapped the single manifest in a new
+      # index with a different digest; the check below caught it (v0.1.0, see evidence/release-run.md).
+      - uses: imjasonh/setup-crane@v0.7
+        with:
+          version: v0.22.1
+
       - name: Add the version tag to the tested digest (no rebuild)
         run: |
-          docker buildx imagetools create --tag "$IMAGE:$GITHUB_REF_NAME" "$IMAGE@$DIGEST"
-          released=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" | awk '/^Digest:/ {print $2}')
+          crane tag "$IMAGE@$DIGEST" "$GITHUB_REF_NAME"
+          released=$(crane digest "$IMAGE:$GITHUB_REF_NAME")
           echo "smoke-tested digest: $DIGEST"
           echo "released digest:     $released  ($IMAGE:$GITHUB_REF_NAME)"
           if [ "$released" != "$DIGEST" ]; then
