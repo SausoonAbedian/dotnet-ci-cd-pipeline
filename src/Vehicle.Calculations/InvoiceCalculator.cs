@@ -20,7 +20,7 @@ public sealed class InvoiceValidationException(IReadOnlyDictionary<string, strin
 
 /// <summary>
 /// Invoice rules, in order:
-/// 1. At least one line; every line has a SKU, a unit price of 0 or more, and a quantity of 1 or more.
+/// 1. At least one line; every line has a SKU, a unit price of 0 or more, and a quantity from 1 to 1000.
 /// 2. Tax rate is between 0 and 0.25 inclusive.
 /// 3. Subtotal is the sum of unit price times quantity.
 /// 4. Volume discount by subtotal: under 100 none, from 100 5%, from 500 10%, from 1000 15%.
@@ -32,6 +32,7 @@ public static class InvoiceCalculator
 {
     public const decimal MaxTaxRate = 0.25m;
     public const decimal DiscountCap = 200m;
+    public const int MaxQuantityPerLine = 1000;
 
     private static readonly (decimal From, decimal Rate)[] Tiers =
     [
@@ -87,6 +88,7 @@ public static class InvoiceCalculator
                 if (string.IsNullOrWhiteSpace(line.Sku)) problems.Add("SKU is required.");
                 if (line.UnitPrice < 0) problems.Add("Unit price cannot be negative.");
                 if (line.Quantity < 1) problems.Add("Quantity must be at least 1.");
+                if (line.Quantity > MaxQuantityPerLine) problems.Add($"Quantity cannot be more than {MaxQuantityPerLine}.");
                 if (problems.Count > 0) errors[$"lines[{i}]"] = [.. problems];
             }
         }
