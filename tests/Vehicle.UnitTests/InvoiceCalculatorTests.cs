@@ -131,4 +131,21 @@ public class InvoiceCalculatorTests
 
         Assert.Equal(95m * (1 + taxRate), result.Total);
     }
+
+    [Fact]
+    public void Quantity_above_1000_on_one_line_is_rejected()
+    {
+        var ex = Assert.Throws<InvoiceValidationException>(
+            () => InvoiceCalculator.Calculate(OneLine(1m, quantity: 1001)));
+
+        Assert.Contains("Quantity cannot be more than 1000.", ex.Errors["lines[0]"]);
+    }
+
+    [Fact]
+    public void Quantity_of_exactly_1000_is_allowed()
+    {
+        var result = InvoiceCalculator.Calculate(OneLine(1m, quantity: 1000));
+
+        Assert.Equal(1000m, result.Subtotal);
+    }
 }
