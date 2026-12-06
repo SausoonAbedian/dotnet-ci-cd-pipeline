@@ -33,7 +33,7 @@ GitHub-hosted runners are enough here and when a self-hosted runner would be wor
 |---|---|---|
 | [`pr.yml`](.github/workflows/pr.yml) | pull request to `main` (and manual) | restore with a NuGet cache, build, test with Coverlet coverage, coverage gate |
 | [`main.yml`](.github/workflows/main.yml) | push to `main` | build the image once and push `ghcr.io/sausoonabedian/dotnet-ci-cd-pipeline:<commit-sha>`; smoke job pulls it by digest, expects 200 from `/health`, saves `digest.txt` as an artifact and in the job summary |
-| [`release.yml`](.github/workflows/release.yml) | tag `v*` | **resolve:** find the `main.yml` run for the tagged commit, download `digest.txt`, compare with the registry digest of the SHA tag. **promote** (behind the `production` Environment): `docker buildx imagetools create` adds the version tag to that digest, checks the tag resolves to the same digest, creates a GitHub Release |
+| [`release.yml`](.github/workflows/release.yml) | tag `v*` | **resolve:** find the `main.yml` run for the tagged commit, download `digest.txt`, compare with the registry digest of the SHA tag. **promote** (behind the `production` Environment): `crane tag` adds the version tag to that digest, checks the tag resolves to the same digest, creates a GitHub Release |
 
 Details worth knowing:
 
@@ -43,8 +43,11 @@ Details worth knowing:
   branches that Release optimises away, so compare like with like.
 - **Least privilege:** every workflow defaults to `contents: read`. Only the jobs that need more get it:
   `packages: write` to push, `actions: read` to download another run's artifact, `contents: write` to create the release.
-- **Tag tool:** `docker buildx imagetools create`. It is already on GitHub-hosted runners and copies a tag
-  inside the registry without pulling or rebuilding. `crane tag` would work the same way.
+- **Tag tool:** `crane tag` (go-containerregistry). It adds a tag to an existing manifest inside the registry,
+  without pulling or rebuilding, and keeps the digest. The first version used `docker buildx imagetools create`,
+  which wrapped the single-platform manifest in a new index with a different digest. The release's equality check
+  caught that and failed the `v0.1.0` release before any GitHub Release was created
+  ([`evidence/release-run.md`](evidence/release-run.md)). `v0.1.1` is the first successful release.
 - **Approval:** the `production` Environment has one required reviewer, me, with self-review allowed. This is a
   single-maintainer self-approval. It shows the mechanism, not a second pair of eyes.
 - **Branch protection:** `main` requires `build-and-test`, the branch must be up to date, and the rule applies to
@@ -72,7 +75,7 @@ The second call returns subtotal 500, a 10% discount of 50, tax 90 and total 540
 Or pull an image the pipeline built (the package may be private; if so, `docker login ghcr.io` first):
 
 ```
-docker pull ghcr.io/sausoonabedian/dotnet-ci-cd-pipeline:v0.1.0
+docker pull ghcr.io/sausoonabedian/dotnet-ci-cd-pipeline:v0.1.1
 ```
 
 ## The vehicle

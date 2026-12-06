@@ -25,7 +25,7 @@ Build once, promote by digest.
    digest to a `digest.txt` artifact.
 3. `release.yml`, on a `v*` tag, finds the `main.yml` run for the tagged commit, downloads
    `digest.txt`, checks the registry still serves that digest under the SHA tag, and after approval
-   adds the version tag to that digest with `docker buildx imagetools create`. Nothing is rebuilt.
+   adds the version tag to that digest with `crane tag`. Nothing is rebuilt.
    It prints the tested and released digests one after the other, and fails if they differ.
 
 A digest is a hash of the image manifest, so two equal digests mean the same image, byte for byte.
@@ -57,8 +57,12 @@ Bad:
 - **Look up the digest from the SHA tag only**, without the artifact. Shorter, but it trusts that
   nobody re-pushed the SHA tag after the smoke test. The artifact records what was actually tested,
   and the registry check confirms the tag still matches it.
-- **`crane tag`** instead of `docker buildx imagetools create`. Either works. `imagetools` is already
-  on GitHub-hosted runners, so nothing extra is installed.
+- **`docker buildx imagetools create`** instead of `crane tag`. It was the first choice because it is
+  already on GitHub-hosted runners. In practice, given one single-platform manifest, it pushed a new
+  image index that wraps the manifest, so the version tag got a different digest from the tested one.
+  The image inside was the same, but "same digest" is the property this pipeline promises, so the
+  release check failed it (v0.1.0) and the tool was replaced with `crane tag`, which re-points a tag
+  at the existing manifest unchanged.
 
 ---
 
